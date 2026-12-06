@@ -26,6 +26,7 @@ import { CustomersService } from './customers.service';
 import { CustomerActionsService } from './customer-actions.service';
 import {
   ChangePlanDto,
+  GrantPlanDto,
   PlanCardDto,
   PlanPaymentDto,
   CreateNoteDto,
@@ -227,16 +228,22 @@ export class CustomersController {
     );
   }
 
-  /** Gives the customer a plan that costs nothing, with no payment: a founder or partner plan, or a private free one. */
+  /** Puts any plan on the customer at no charge, replacing what they have on that product. */
   @Post(':id/plan-grant')
   @RequirePermissions('customers.manage')
   @Idempotent()
   planGrant(
     @CurrentStaff() staff: StaffPrincipal,
     @Param('id') id: string,
-    @Body() dto: ChangePlanDto,
+    @Body() dto: GrantPlanDto,
   ) {
-    return this.actions.grantPlan(staff, id, dto.planId, dto.reason);
+    return this.actions.grantPlan(
+      staff,
+      id,
+      dto.planId,
+      dto.months,
+      dto.reason,
+    );
   }
 
   /** The customer paid outside the app: put it in their wallet and start the plan from it. */

@@ -161,6 +161,19 @@ export class ChangePlanDto extends ReasonDto {
   planId!: string;
 }
 
+/** A plan put on an account at no charge. */
+export class GrantPlanDto extends ReasonDto {
+  @IsString()
+  planId!: string;
+
+  /** How many months the gift lasts, then normal billing takes over. Leave out to give it until staff end it. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  months?: number;
+}
+
 export class RevokeKeyDto extends ReasonDto {
   @IsString()
   apiKeyId!: string;

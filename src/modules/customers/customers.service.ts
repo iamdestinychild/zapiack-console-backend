@@ -101,7 +101,7 @@ export class CustomersService {
           COUNT(*) FILTER (WHERE a."accountStatus" = 'SUSPENDED')::bigint AS "suspended",
           COUNT(*) FILTER (WHERE EXISTS (
             SELECT 1 FROM "subscriptions" s JOIN "plans" p ON p."id" = s."planId"
-             WHERE s."accountId" = a."id" AND s."status" = 'ACTIVE'
+             WHERE s."accountId" = a."id" AND s."status" = 'ACTIVE' AND s."isComplimentary" = false
                AND p."isFree" = false AND p."basePrice" > 0))::bigint AS "paying",
           COALESCE(SUM(a."creditBalance") FILTER (WHERE a."creditBalance" > 0), 0)::text AS "wallets"
         FROM "accounts" a
@@ -112,7 +112,7 @@ export class CustomersService {
         SELECT COALESCE(SUM(CASE WHEN p."billingInterval" = 'YEARLY'
                                  THEN p."basePrice" / 12 ELSE p."basePrice" END), 0)::text AS "mrr"
           FROM "subscriptions" s JOIN "plans" p ON p."id" = s."planId"
-         WHERE s."status" = 'ACTIVE' AND p."isFree" = false AND p."basePrice" > 0
+         WHERE s."status" = 'ACTIVE' AND s."isComplimentary" = false AND p."isFree" = false AND p."basePrice" > 0
       `,
       this.admin.riskFlag.findMany({
         where: { resolvedAt: null },
@@ -233,6 +233,7 @@ export class CustomersService {
               channel: true,
               type: true,
               isTrial: true,
+              isComplimentary: true,
               plan: {
                 select: {
                   name: true,
@@ -274,7 +275,8 @@ export class CustomersService {
         // the same thing on every row. Free plans contribute nothing.
         const mrr = account.subscriptions.reduce(
           (sum, s) =>
-            s.plan.isFree
+            // A plan given at no charge brings in nothing.
+            s.plan.isFree || s.isComplimentary
               ? sum
               : sum.plus(
                   s.plan.billingInterval === 'YEARLY'
@@ -575,7 +577,7 @@ export class CustomersService {
     const succeeded30 = Number(recent._sum.succeeded ?? 0);
     const mrr = activeSubs.reduce(
       (sum, sub) =>
-        sub.plan.isFree
+        sub.plan.isFree || sub.isComplimentary
           ? sum
           : sum.plus(
               sub.plan.billingInterval === 'YEARLY'
@@ -612,6 +614,8 @@ export class CustomersService {
           plan: sub.plan.name,
           isFree: sub.plan.isFree,
           isTrial: sub.isTrial,
+          isComplimentary: sub.isComplimentary,
+          complimentaryUntil: sub.complimentaryUntil,
           priceNgn: sub.plan.basePrice.toString(),
           interval: sub.plan.billingInterval,
           overageEnabled: sub.plan.overageEnabled,
@@ -628,6 +632,8 @@ export class CustomersService {
           plan: PAYG,
           isFree: false,
           isTrial: false,
+          isComplimentary: false,
+          complimentaryUntil: null,
           priceNgn: '0',
           interval: 'MONTHLY',
           overageEnabled: true,
