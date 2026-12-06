@@ -279,13 +279,15 @@ export class CustomerActionsService {
   }
 
   /**
-   * Gives a customer a plan that costs nothing: a founder or partner plan, or a private free one. Nothing is charged, so the
-   * written reason is the record of why. A plan with a price is refused here: that is what recording a payment is for.
+   * Puts a plan on a customer at no charge, whatever it costs: the founder's own account, a partner, or a deal sealed outside
+   * the app. It replaces what they have on that product and renews without a payment until `months` are up, or until staff
+   * end it. Nothing is charged, so the written reason is the record of why.
    */
   async grantPlan(
     actor: StaffPrincipal,
     accountId: string,
     planId: string,
+    months: number | undefined,
     reason: string,
   ) {
     await this.requireAccount(accountId);
@@ -293,7 +295,14 @@ export class CustomerActionsService {
     const [plan, current] = await Promise.all([
       this.zapiack.read.plans.findUnique({
         where: { id: planId },
-        select: { id: true, name: true, basePrice: true, isPublic: true },
+        select: {
+          id: true,
+          name: true,
+          basePrice: true,
+          isPublic: true,
+          channel: true,
+          type: true,
+        },
       }),
       this.zapiack.read.subscriptions.findFirst({
         where: { accountId, status: 'ACTIVE' },
@@ -302,8 +311,9 @@ export class CustomerActionsService {
     ]);
     if (!plan) throw new NotFoundException('Plan not found');
 
-    const result = await this.adminApiCore.grantFreePlan(accountId, {
+    const result = await this.adminApiCore.grantPlan(accountId, {
       planId,
+      months,
       reason,
       recordedBy: actor.email,
     });
@@ -317,9 +327,15 @@ export class CustomerActionsService {
         reason,
         before: { plan: current?.plan ?? null },
         after: {
-          plan: { id: plan.id, name: plan.name },
+          plan: {
+            id: plan.id,
+            name: plan.name,
+            listPrice: plan.basePrice.toString(),
+          },
           free: true,
+          months: months ?? null,
           private: !plan.isPublic,
+          replaced: result.replaced ?? null,
         },
       });
     }
@@ -328,7 +344,8 @@ export class CustomerActionsService {
       planId,
       subscriptionId: result.subscriptionId,
       alreadyApplied: result.alreadyApplied,
-      currentPeriodEnd: result.currentPeriodEnd ?? null,
+      replaced: result.replaced ?? null,
+      complimentaryUntil: result.complimentaryUntil ?? null,
     };
   }
 

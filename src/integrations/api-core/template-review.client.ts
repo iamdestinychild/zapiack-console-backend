@@ -302,16 +302,23 @@ export class TemplateReviewClient {
   }
 
   /**
-   * Starts a plan that costs nothing for an account, with no payment: a founder or partner plan, or a private free one. A plan
-   * with a price is refused by api-core. A private plan is opened to the account at the same time.
+   * Puts any plan on an account at no charge, replacing what it has on that product. `months` limits the gift; left out, it
+   * lasts until staff end it. A private plan is opened to the account at the same time.
    */
-  grantFreePlan(
+  grantPlan(
     accountId: string,
-    input: { planId: string; reason: string; recordedBy: string },
+    input: {
+      planId: string;
+      months?: number;
+      reason: string;
+      recordedBy: string;
+    },
   ): Promise<{
     alreadyApplied: boolean;
     subscriptionId: string;
+    replaced?: string | null;
     currentPeriodEnd?: string;
+    complimentaryUntil?: string | null;
   }> {
     return this.call(
       'POST',

@@ -328,7 +328,7 @@ export class RollupsService {
         ), 0)::text AS mrr
         FROM "subscriptions" s
         JOIN "plans" p ON p."id" = s."planId"
-        WHERE s."status" = 'ACTIVE' AND s."createdAt" < ${end.toJSDate()}
+        WHERE s."status" = 'ACTIVE' AND s."isComplimentary" = false AND s."createdAt" < ${end.toJSDate()}
           AND (s."cancelledAt" IS NULL OR s."cancelledAt" >= ${end.toJSDate()})
       `,
       this.zapiack.read.$queryRaw<
