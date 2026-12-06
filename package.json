@@ -30,7 +30,7 @@
     "backfill": "node dist/cli/backfill.js",
     "dev:reset": "npm run seed:fixtures && npm run build && npm run backfill",
     "docs:generate": "node dist/cli/capture-examples.js",
-    "admin:reset-password": "node dist/cli/reset-password.js",
+    "admin:sign-in-code": "node dist/cli/issue-sign-in-code.js",
     "dev:fake-templates": "node dev/fake-api-core.js"
   },
   "dependencies": {
@@ -46,6 +46,7 @@
     "@nestjs/swagger": "^11.4.7",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
+    "@simplewebauthn/server": "^14.1.0",
     "archiver": "^6.0.2",
     "bullmq": "^6.3.4",
     "city-timezones": "^1.3.4",

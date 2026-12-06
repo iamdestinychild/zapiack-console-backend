@@ -26,6 +26,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { StaffModule } from './modules/staff/staff.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { AvailabilityModule } from './modules/availability/availability.module';
+import { CallsAccessModule } from './modules/calls-access/calls-access.module';
 import { MarketsModule } from './modules/markets/markets.module';
 import { CreditsModule } from './modules/credits/credits.module';
 import { PlansModule } from './modules/plans/plans.module';
@@ -74,6 +75,7 @@ import { JobsModule } from './modules/jobs/jobs.module';
     StaffModule,
     CustomersModule,
     AvailabilityModule,
+    CallsAccessModule,
     MarketsModule,
     CreditsModule,
     PlansModule,

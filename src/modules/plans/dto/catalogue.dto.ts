@@ -153,3 +153,11 @@ export class PlanVisibilityDto extends ReasonDto {
   @IsBoolean()
   isPublic!: boolean;
 }
+
+/** Who a private plan is opened to. */
+export class AllowPlanAccessDto extends ReasonDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsString({ each: true })
+  accountIds!: string[];
+}

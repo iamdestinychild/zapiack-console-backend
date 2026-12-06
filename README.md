@@ -38,7 +38,7 @@ docker compose up -d          # Postgres and Redis for local development
 npm run prisma:generate       # both clients
 npm run prisma:migrate        # Admin DB only
 npm run build
-ADMIN_SEED_EMAIL=you@zapiack.com ADMIN_SEED_PASSWORD='...' npm run prisma:seed
+ADMIN_SEED_EMAIL=you@zapiack.com npm run prisma:seed
 npm run start:dev
 ```
 
@@ -79,8 +79,12 @@ it to a database whose request log is already in use.
 
 ## Security model
 
-- **Sessions.** Email + password then mandatory TOTP. The session is unusable until the
-  second factor is verified. Opaque session id in an httpOnly cookie, state in Redis
+- **Sessions.** Staff sign in with a **passkey**, or with a **six-digit code emailed to them**.
+  There is no password. A code works once, for ten minutes, and is burned after five wrong
+  guesses; asking for codes is rate-limited per address and per IP. A passkey is added from
+  Settings once signed in, and is bound to the console's domain (`WEBAUTHN_RP_ID`, which defaults
+  to the hostname of `ADMIN_CORS_ORIGIN`). If neither is possible, `npm run admin:sign-in-code <email>`
+  on the server makes a one-use code. Opaque session id in an httpOnly cookie, state in Redis
   under an admin-only key prefix, with distinct cookie names, secret and prefix from the
   customer app — a customer token can never satisfy an admin guard. 12-hour absolute
   lifetime, 30-minute idle timeout.
@@ -161,7 +165,7 @@ cannot drift from what it enforces.
 Regenerate both files against a running service and a seeded database:
 
 ```bash
-DOCS_EMAIL=you@zapiack.com DOCS_PASSWORD='…' DOCS_TOTP_SECRET=… npm run docs:generate
+DOCS_EMAIL=you@zapiack.com REDIS_URL=… npm run docs:generate
 ```
 
 Served outside production; `ADMIN_EXPOSE_DOCS=true` enables it elsewhere. It exposes
@@ -204,7 +208,7 @@ src/
   common/        config, both Prisma clients, Redis, guards, audit, idempotency, SSE
   integrations/  api-core, S3, GeoIP, SES, sms-core
   modules/
-    auth/        password, TOTP, sessions, invites, impersonation
+    auth/        emailed codes, passkeys, sessions, invites, impersonation
     staff/       staff and role management
     customers/   search, Customer 360, actions, PII reveal
     credits/     adjustments and the approval threshold

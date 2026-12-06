@@ -227,6 +227,18 @@ export class CustomersController {
     );
   }
 
+  /** Gives the customer a plan that costs nothing, with no payment: a founder or partner plan, or a private free one. */
+  @Post(':id/plan-grant')
+  @RequirePermissions('customers.manage')
+  @Idempotent()
+  planGrant(
+    @CurrentStaff() staff: StaffPrincipal,
+    @Param('id') id: string,
+    @Body() dto: ChangePlanDto,
+  ) {
+    return this.actions.grantPlan(staff, id, dto.planId, dto.reason);
+  }
+
   /** The customer paid outside the app: put it in their wallet and start the plan from it. */
   @Post(':id/plan-payment')
   @RequirePermissions('credits.adjust')

@@ -119,20 +119,20 @@ Push to `main` (CI must pass), or run **Actions → Deploy to droplet → Run wo
 the image, copies the compose file, pulls, starts the container and waits for it to report
 healthy. The first start also creates the Admin database's tables.
 
-Then seed the first administrator, once. The password is typed into your shell, so clear it
-from the history afterwards (`history -d` or `unset HISTFILE` first), and change it at first sign-in:
+Then seed the first administrator, once. There is no password: you sign in with a code emailed to this
+address, so the console must be able to send mail from `SES_FROM_ADDRESS`.
 
 ```bash
 cd /opt/zapiack-admin
 docker exec -it \
   -e ADMIN_SEED_EMAIL=you@zapiack.com \
   -e ADMIN_SEED_NAME='Your Name' \
-  -e ADMIN_SEED_PASSWORD='<a long passphrase>' \
   zapiack_admin_core node dist/seed.js
 ```
 
-At first sign-in the console shows a QR code for two-factor authentication. Scan the one from
-your **latest** sign-in attempt only: each attempt before 2FA is confirmed makes a new secret.
+Sign in with the emailed code, then open **Settings → Passkeys** and add one on each device you use. From then
+on a visit is one touch. A passkey belongs to the console's domain: set `WEBAUTHN_RP_ID` (and `WEBAUTHN_ORIGINS`)
+if the console is not served from the hostname in `ADMIN_CORS_ORIGIN`.
 
 ## What a deploy does
 
@@ -162,11 +162,14 @@ cp .image.prev .image && export ADMIN_IMAGE=$(cat .image)
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-Reset a staff member's password (and optionally their 2FA) without the console:
+If mail is not arriving and nobody holds a passkey, make a one-use sign-in code on the server (it prints the code, valid
+ten minutes, and the audit log records that it was made):
 
 ```bash
-docker exec -it zapiack_admin_core node dist/cli/reset-password.js someone@zapiack.com [--reset-2fa]
+docker exec -it zapiack_admin_core node dist/cli/issue-sign-in-code.js someone@zapiack.com
 ```
+
+To drop a lost device's passkeys, a Super admin sends `resetPasskeys: true` when updating that staff member (`PATCH /admin/v1/staff/:id`, with a reason); their sessions end at once and they sign in by emailed code to add a new one.
 
 Useful health checks:
 

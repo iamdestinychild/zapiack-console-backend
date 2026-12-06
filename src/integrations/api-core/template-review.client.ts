@@ -93,6 +93,26 @@ export interface ApiCoreBillingMarket {
   updatedAt: string;
 }
 
+/** A request to join the Voice & Video pilot, as api-core holds it, with who asked. */
+export interface ApiCoreCallsAccess {
+  id: string;
+  accountId: string;
+  feature: string;
+  /** REQUESTED, APPROVED or DECLINED. */
+  status: string;
+  useCase: string | null;
+  expectedUse: string | null;
+  requestedAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  note: string | null;
+  account: {
+    id: string;
+    countryCode: string;
+    owner: { email: string; displayName: string | null };
+  } | null;
+}
+
 /** A row of api-core's service availability table. */
 export interface ApiCoreAvailabilityRule {
   id: string;
@@ -130,6 +150,19 @@ export interface ApiCoreAvailabilityChange {
  * service token the other api-core calls use. The key is never logged and never
  * appears in an error message returned to the console.
  */
+export interface PlanAccessList {
+  planId: string;
+  isPublic: boolean;
+  accounts: {
+    accountId: string;
+    email: string;
+    name: string | null;
+    grantedBy: string;
+    note: string | null;
+    createdAt: string;
+  }[];
+}
+
 @Injectable()
 export class TemplateReviewClient {
   private readonly logger = new Logger(TemplateReviewClient.name);
@@ -268,6 +301,52 @@ export class TemplateReviewClient {
     );
   }
 
+  /**
+   * Starts a plan that costs nothing for an account, with no payment: a founder or partner plan, or a private free one. A plan
+   * with a price is refused by api-core. A private plan is opened to the account at the same time.
+   */
+  grantFreePlan(
+    accountId: string,
+    input: { planId: string; reason: string; recordedBy: string },
+  ): Promise<{
+    alreadyApplied: boolean;
+    subscriptionId: string;
+    currentPeriodEnd?: string;
+  }> {
+    return this.call(
+      'POST',
+      `/admin/accounts/${encodeURIComponent(accountId)}/plan-grant`,
+      input,
+    );
+  }
+
+  /** The accounts a private plan is open to. */
+  listPlanAccess(planId: string): Promise<PlanAccessList> {
+    return this.call(
+      'GET',
+      `/admin/plans/${encodeURIComponent(planId)}/access`,
+    );
+  }
+
+  /** Lets accounts into a private plan. Idempotent: one already in stays in. */
+  allowPlanAccess(
+    planId: string,
+    input: { accountIds: string[]; recordedBy: string; note?: string },
+  ): Promise<PlanAccessList> {
+    return this.call(
+      'PUT',
+      `/admin/plans/${encodeURIComponent(planId)}/access`,
+      input,
+    );
+  }
+
+  removePlanAccess(planId: string, accountId: string): Promise<PlanAccessList> {
+    return this.call(
+      'DELETE',
+      `/admin/plans/${encodeURIComponent(planId)}/access/${encodeURIComponent(accountId)}`,
+    );
+  }
+
   /** Ends the customer's login at once. Their data and API keys are untouched. */
   forceLogout(accountId: string): Promise<{ revokedSessions: number }> {
     return this.call(
@@ -362,6 +441,27 @@ export class TemplateReviewClient {
     return this.call(
       'PUT',
       `/admin/marketplace/catalog/${encodeURIComponent(channel)}/${encodeURIComponent(slug)}?reviewer=${encodeURIComponent(reviewer)}`,
+      input,
+    );
+  }
+
+  // -------------------------------------------------------------- Voice & Video pilot
+
+  listCallsAccess(status?: string): Promise<ApiCoreCallsAccess[]> {
+    return this.call(
+      'GET',
+      `/admin/calls-access${status ? `?status=${encodeURIComponent(status)}` : ''}`,
+    );
+  }
+
+  decideCallsAccess(
+    accountId: string,
+    decision: 'approve' | 'decline',
+    input: { note?: string; decidedBy?: string },
+  ): Promise<ApiCoreCallsAccess> {
+    return this.call(
+      'POST',
+      `/admin/calls-access/${encodeURIComponent(accountId)}/${decision}`,
       input,
     );
   }

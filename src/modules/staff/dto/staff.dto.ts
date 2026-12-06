@@ -71,7 +71,7 @@ export class UpdateStaffDto {
 
   @IsOptional()
   @IsBoolean()
-  resetTotp?: boolean;
+  resetPasskeys?: boolean;
 
   @IsString()
   @MinLength(8)

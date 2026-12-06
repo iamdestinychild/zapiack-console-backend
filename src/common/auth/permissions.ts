@@ -18,6 +18,7 @@ export const PERMISSIONS = {
   finance: ['finance.read', 'finance.export'],
   geo: ['geo.view'],
   availability: ['availability.manage'],
+  calls: ['calls.access'],
   senderid: ['senderid.review', 'senderid.documents.download'],
   templates: ['templates.review'],
   messages: ['messages.read'],
@@ -43,6 +44,7 @@ export const REASON_REQUIRED_ACTIONS = new Set([
   'pii.reveal',
   'credits.adjust',
   'availability.manage',
+  'calls.access',
 ]);
 
 /** Role bundles shipped with the system. Editable afterwards from the console. */

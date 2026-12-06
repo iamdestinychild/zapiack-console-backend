@@ -279,6 +279,60 @@ export class CustomerActionsService {
   }
 
   /**
+   * Gives a customer a plan that costs nothing: a founder or partner plan, or a private free one. Nothing is charged, so the
+   * written reason is the record of why. A plan with a price is refused here: that is what recording a payment is for.
+   */
+  async grantPlan(
+    actor: StaffPrincipal,
+    accountId: string,
+    planId: string,
+    reason: string,
+  ) {
+    await this.requireAccount(accountId);
+
+    const [plan, current] = await Promise.all([
+      this.zapiack.read.plans.findUnique({
+        where: { id: planId },
+        select: { id: true, name: true, basePrice: true, isPublic: true },
+      }),
+      this.zapiack.read.subscriptions.findFirst({
+        where: { accountId, status: 'ACTIVE' },
+        include: { plan: { select: { id: true, name: true } } },
+      }),
+    ]);
+    if (!plan) throw new NotFoundException('Plan not found');
+
+    const result = await this.adminApiCore.grantFreePlan(accountId, {
+      planId,
+      reason,
+      recordedBy: actor.email,
+    });
+
+    if (!result.alreadyApplied) {
+      await this.audit.record({
+        actor,
+        action: 'customers.plan_grant',
+        targetType: 'account',
+        targetId: accountId,
+        reason,
+        before: { plan: current?.plan ?? null },
+        after: {
+          plan: { id: plan.id, name: plan.name },
+          free: true,
+          private: !plan.isPublic,
+        },
+      });
+    }
+    return {
+      accountId,
+      planId,
+      subscriptionId: result.subscriptionId,
+      alreadyApplied: result.alreadyApplied,
+      currentPeriodEnd: result.currentPeriodEnd ?? null,
+    };
+  }
+
+  /**
    * Starts a plan for a customer by charging the card on their account. Real money leaves their card, so the amount draws the
    * same line the wallet adjustments do: above the limit it needs `credits.approve` as well. The plan itself starts when the
    * card payment clears, which is when the customer is told.

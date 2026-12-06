@@ -1,5 +1,6 @@
 import {
   IsEmail,
+  IsObject,
   IsOptional,
   IsString,
   Length,
@@ -7,47 +8,41 @@ import {
   MinLength,
 } from 'class-validator';
 
-export class LoginDto {
+export class RequestCodeDto {
   @IsEmail()
+  @MaxLength(254)
+  email!: string;
+}
+
+export class VerifyCodeDto {
+  @IsEmail()
+  @MaxLength(254)
   email!: string;
 
   @IsString()
-  @MinLength(1)
-  @MaxLength(200)
-  password!: string;
-}
-
-export class VerifyTotpDto {
-  @IsString()
   @Length(6, 6)
   code!: string;
 }
 
-export class EnrolTotpDto {
+/** A WebAuthn answer from the browser, with the id of the challenge it answers. */
+export class PasskeyDto {
   @IsString()
-  @Length(6, 6)
-  code!: string;
+  @MaxLength(100)
+  challengeId!: string;
+
+  @IsObject()
+  response!: any;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  name?: string;
 }
 
 export class AcceptInviteDto {
   @IsString()
   @MaxLength(512)
   token!: string;
-
-  @IsString()
-  @MinLength(12)
-  @MaxLength(200)
-  password!: string;
-}
-
-export class ChangePasswordDto {
-  @IsString()
-  currentPassword!: string;
-
-  @IsString()
-  @MinLength(12)
-  @MaxLength(200)
-  newPassword!: string;
 }
 
 export class StartImpersonationDto {

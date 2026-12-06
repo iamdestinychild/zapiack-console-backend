@@ -63,8 +63,16 @@ export interface AdminConfig {
     maxFailedLogins: number;
     lockoutMinutes: number;
     inviteTtlHours: number;
-    totpIssuer: string;
     impersonationMinutes: number;
+    /** The code emailed to sign in. */
+    code: {
+      ttlMinutes: number;
+      maxAttempts: number;
+      resendSeconds: number;
+      maxRequestsPerHour: number;
+    };
+    /** Passkeys are bound to the console's domain: the id is its hostname, the origins are the addresses it is served from. */
+    webauthn: { rpId: string; rpName: string; origins: string[] };
   };
 
   limits: {
@@ -135,6 +143,15 @@ const int = (v: string | undefined, fallback: number) => {
 };
 /** A value below the floor is almost certainly a unit slip (minutes for seconds). */
 const atLeast = (n: number, floor: number) => Math.max(n, floor);
+/** The hostname of an address, which is what a passkey is bound to. */
+const hostnameOf = (origin: string | undefined) => {
+  try {
+    return new URL(origin ?? '').hostname;
+  } catch {
+    return 'localhost';
+  }
+};
+
 const list = (v: string | undefined) =>
   (v ?? '')
     .split(',')
@@ -198,8 +215,26 @@ export default (): AdminConfig => ({
     maxFailedLogins: int(process.env.ADMIN_MAX_FAILED_LOGINS, 5),
     lockoutMinutes: int(process.env.ADMIN_LOCKOUT_MINUTES, 15),
     inviteTtlHours: int(process.env.ADMIN_INVITE_TTL_HOURS, 48),
-    totpIssuer: process.env.ADMIN_TOTP_ISSUER ?? 'Zapiack Admin',
     impersonationMinutes: int(process.env.ADMIN_IMPERSONATION_MINUTES, 30),
+    code: {
+      ttlMinutes: int(process.env.ADMIN_CODE_TTL_MINUTES, 10),
+      maxAttempts: int(process.env.ADMIN_CODE_MAX_ATTEMPTS, 5),
+      resendSeconds: int(process.env.ADMIN_CODE_RESEND_SECONDS, 30),
+      maxRequestsPerHour: int(process.env.ADMIN_CODE_MAX_REQUESTS_PER_HOUR, 6),
+    },
+    webauthn: {
+      rpId:
+        process.env.WEBAUTHN_RP_ID ??
+        hostnameOf(
+          list(process.env.ADMIN_CORS_ORIGIN ?? 'http://localhost:3000')[0],
+        ),
+      rpName: process.env.WEBAUTHN_RP_NAME ?? 'Zapiack Console',
+      origins: list(
+        process.env.WEBAUTHN_ORIGINS ??
+          process.env.ADMIN_CORS_ORIGIN ??
+          'http://localhost:3000',
+      ),
+    },
   },
 
   limits: {

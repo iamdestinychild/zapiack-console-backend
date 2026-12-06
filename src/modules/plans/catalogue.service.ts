@@ -8,6 +8,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { ZapiackPrismaService } from '../../common/prisma/zapiack-prisma.service';
 import { ZapiackWriteService } from '../../common/prisma/zapiack-write.service';
 import type { StaffPrincipal } from '../../common/auth/staff-principal';
+import { TemplateReviewClient } from '../../integrations/api-core/template-review.client';
 import { planChanges } from './plan-update';
 import type {
   PlanVisibilityDto,
@@ -33,6 +34,7 @@ export class CatalogueService {
     private readonly zapiack: ZapiackPrismaService,
     private readonly writer: ZapiackWriteService,
     private readonly audit: AuditService,
+    private readonly apiCore: TemplateReviewClient,
   ) {}
 
   // ---------------------------------------------------------------- products
@@ -216,6 +218,58 @@ export class CatalogueService {
     });
 
     return plan;
+  }
+
+  // ---------------------------------------------------------------- who can see a private plan
+
+  /** The accounts a private plan is open to. */
+  listPlanAccess(planId: string) {
+    return this.apiCore.listPlanAccess(planId);
+  }
+
+  async allowPlanAccess(
+    actor: StaffPrincipal,
+    planId: string,
+    accountIds: string[],
+    reason: string,
+  ) {
+    const plan = await this.zapiack.read.plans.findUnique({
+      where: { id: planId },
+      select: { id: true, name: true, isPublic: true },
+    });
+    if (!plan) throw new NotFoundException('Plan not found');
+    const result = await this.apiCore.allowPlanAccess(planId, {
+      accountIds,
+      recordedBy: actor.email,
+      note: reason,
+    });
+    await this.audit.record({
+      actor,
+      action: 'plans.access_granted',
+      targetType: 'plan',
+      targetId: planId,
+      reason,
+      after: { plan: plan.name, accountIds, public: plan.isPublic },
+    });
+    return result;
+  }
+
+  async removePlanAccess(
+    actor: StaffPrincipal,
+    planId: string,
+    accountId: string,
+    reason: string,
+  ) {
+    const result = await this.apiCore.removePlanAccess(planId, accountId);
+    await this.audit.record({
+      actor,
+      action: 'plans.access_removed',
+      targetType: 'plan',
+      targetId: planId,
+      reason,
+      before: { accountId },
+    });
+    return result;
   }
 
   /**

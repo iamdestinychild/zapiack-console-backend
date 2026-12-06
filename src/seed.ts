@@ -6,39 +6,15 @@
  * console afterwards.
  *
  *   npm run build
- *   ADMIN_SEED_EMAIL=you@zapiack.com ADMIN_SEED_PASSWORD='...' npm run prisma:seed
+ *   ADMIN_SEED_EMAIL=you@zapiack.com npm run prisma:seed
  *
  * It lives under src/ rather than prisma/ so it compiles with the rest of the app and
  * shares the same generated client, instead of needing a second TypeScript runner.
  */
 import 'dotenv/config';
-import { randomBytes, scrypt as scryptCb } from 'node:crypto';
-import { promisify } from 'node:util';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from './generated/admin/client';
 import { SYSTEM_ROLES } from './common/auth/permissions';
-
-const scrypt = promisify(scryptCb) as (
-  password: string,
-  salt: Buffer,
-  keylen: number,
-  options: { N: number; r: number; p: number; maxmem: number },
-) => Promise<Buffer>;
-
-const PARAMS = { N: 2 ** 16, r: 8, p: 1, maxmem: 128 * 2 ** 16 * 8 * 2 };
-
-async function hash(password: string) {
-  const salt = randomBytes(16);
-  const derived = await scrypt(password, salt, 64, PARAMS);
-  return [
-    'scrypt',
-    PARAMS.N,
-    PARAMS.r,
-    PARAMS.p,
-    salt.toString('base64'),
-    derived.toString('base64'),
-  ].join('$');
-}
 
 async function main() {
   const prisma = new PrismaClient({
@@ -67,18 +43,12 @@ async function main() {
   }
 
   const email = process.env.ADMIN_SEED_EMAIL;
-  const password = process.env.ADMIN_SEED_PASSWORD;
 
-  if (!email || !password) {
-    console.log(
-      '\nSet ADMIN_SEED_EMAIL and ADMIN_SEED_PASSWORD to create the first super admin.',
-    );
+  if (!email) {
+    console.log('\nSet ADMIN_SEED_EMAIL to create the first super admin.');
     await prisma.$disconnect();
     return;
   }
-
-  if (password.length < 12)
-    throw new Error('ADMIN_SEED_PASSWORD must be at least 12 characters');
 
   const superAdmin = await prisma.role.findUniqueOrThrow({
     where: { key: 'super_admin' },
@@ -94,14 +64,13 @@ async function main() {
       data: {
         email: email.toLowerCase(),
         name: process.env.ADMIN_SEED_NAME ?? 'Super Admin',
-        passwordHash: await hash(password),
         roleId: superAdmin.id,
         status: 'ACTIVE',
-        // totpEnabled stays false: the first sign-in hands over the enrolment QR and
-        // the session is unusable until a code is verified.
       },
     });
-    console.log(`\nCreated super admin ${email}. Enrol 2FA at first sign-in.`);
+    console.log(
+      `\nCreated super admin ${email}. Sign in with a code emailed to that address, then add a passkey in Settings.`,
+    );
   }
 
   await prisma.$disconnect();

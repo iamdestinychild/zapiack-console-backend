@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -17,6 +18,7 @@ import { PlansService } from './plans.service';
 import { CatalogueService } from './catalogue.service';
 import { ReasonDto } from '../../common/dto/common.dto';
 import {
+  AllowPlanAccessDto,
   PlanVisibilityDto,
   UpdatePlanDto,
   UpsertPlanDto,
@@ -62,6 +64,43 @@ export class PlansController {
     @Body() dto: UpdatePlanDto,
   ) {
     return this.catalogue.updatePlan(staff, id, dto);
+  }
+
+  /** Who a private plan is open to. */
+  @Get('plans/:id/access')
+  @RequirePermissions('plans.manage')
+  listPlanAccess(@Param('id') id: string) {
+    return this.catalogue.listPlanAccess(id);
+  }
+
+  /** Lets accounts into a private plan, so they see it and can subscribe to it. */
+  @Post('plans/:id/access')
+  @HttpCode(200)
+  @RequirePermissions('plans.manage')
+  allowPlanAccess(
+    @CurrentStaff() staff: StaffPrincipal,
+    @Param('id') id: string,
+    @Body() dto: AllowPlanAccessDto,
+  ) {
+    return this.catalogue.allowPlanAccess(
+      staff,
+      id,
+      dto.accountIds,
+      dto.reason,
+    );
+  }
+
+  /** Takes an account out of a private plan. A POST, because it needs a written reason. */
+  @Post('plans/:id/access/:accountId/remove')
+  @HttpCode(200)
+  @RequirePermissions('plans.manage')
+  removePlanAccess(
+    @CurrentStaff() staff: StaffPrincipal,
+    @Param('id') id: string,
+    @Param('accountId') accountId: string,
+    @Body() dto: ReasonDto,
+  ) {
+    return this.catalogue.removePlanAccess(staff, id, accountId, dto.reason);
   }
 
   /** Make a plan public (offered at signup) or private (hidden from new customers). */
