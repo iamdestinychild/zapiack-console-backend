@@ -36,8 +36,9 @@ model Staff {
   id           String      @id @default(uuid())
   email        String      @unique
   name         String
-  passwordHash String
-  /// Encrypted TOTP secret. 2FA is mandatory; enrolment completes at first login.
+  /// Retired: staff sign in with a passkey or a code emailed to them. Kept so old rows stay readable; null for new staff.
+  passwordHash String?
+  /// Retired with the authenticator app. Unused; kept so the column and its data are not dropped in a deploy.
   totpSecret   String?
   totpEnabled  Boolean     @default(false)
   status       StaffStatus @default(ACTIVE)
@@ -58,6 +59,7 @@ model Staff {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  passkeys            StaffPasskey[]
   sessions            StaffSession[]
   auditEntries        AuditLog[]
   notes               CustomerNote[]
@@ -78,6 +80,22 @@ enum StaffStatus {
   ACTIVE
   SUSPENDED
   DISABLED
+}
+
+/// A passkey a staff member signs in with. The credential id is the key: the browser sends it back on every sign-in.
+model StaffPasskey {
+  id         String    @id
+  staffId    String
+  staff      Staff     @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  publicKey  Bytes
+  counter    Int       @default(0)
+  transports String[]
+  name       String
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+
+  @@index([staffId])
+  @@map("staff_passkeys")
 }
 
 model StaffInvite {

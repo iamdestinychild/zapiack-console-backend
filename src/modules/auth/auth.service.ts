@@ -1,12 +1,12 @@
 import {
   BadRequestException,
-  ForbiddenException,
   Injectable,
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'node:crypto';
+import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { DateTime } from 'luxon';
 import { AdminPrismaService } from '../../common/prisma/admin-prisma.service';
 import {
@@ -17,19 +17,21 @@ import { AuditService } from '../../common/audit/audit.service';
 import { GeoIpService } from '../../integrations/geoip/geoip.service';
 import type { AdminConfig } from '../../common/config/configuration';
 import type { StaffPrincipal } from '../../common/auth/staff-principal';
-import { PasswordService } from './password.service';
-import { TotpService } from './totp.service';
+import { MailerService } from '../../integrations/mailer/mailer.service';
+import { LoginCodeService } from './login-code.service';
+import { PasskeyService } from './passkey.service';
 
 export interface LoginContext {
   ip?: string;
   userAgent?: string;
 }
 
-export interface LoginResult {
-  session: SessionRecord;
-  /** Set when the staff member has not yet enrolled a second factor. */
-  enrolment?: { qrCode: string; secret: string };
-}
+export type SignInMethod = 'email_code' | 'passkey';
+
+/** What the sign-in screen is told whether or not the address belongs to staff, so it cannot be used to find out who does. */
+export const CODE_SENT = {
+  message: 'If that address belongs to staff, a sign-in code is on its way.',
+};
 
 @Injectable()
 export class AuthService {
@@ -39,8 +41,9 @@ export class AuthService {
   constructor(
     private readonly prisma: AdminPrismaService,
     private readonly sessions: SessionService,
-    private readonly passwords: PasswordService,
-    private readonly totp: TotpService,
+    private readonly codes: LoginCodeService,
+    private readonly passkeys: PasskeyService,
+    private readonly mailer: MailerService,
     private readonly audit: AuditService,
     private readonly geoip: GeoIpService,
     config: ConfigService<{ admin: AdminConfig }, true>,
@@ -48,106 +51,122 @@ export class AuthService {
     this.cfg = config.get('admin', { infer: true });
   }
 
-  /**
-   * Step one of two. A correct password yields a session that is not yet usable:
-   * the SessionGuard rejects it until TOTP has been verified.
-   */
-  async login(
+  // -------------------------------------------------------------- email code
+
+  /** Emails a sign-in code to an active staff member. Always answers the same, so it never says who is staff. */
+  async requestCode(
     email: string,
-    password: string,
     ctx: LoginContext,
-  ): Promise<LoginResult> {
+  ): Promise<typeof CODE_SENT> {
+    const address = email.toLowerCase().trim();
     const staff = await this.prisma.staff.findUnique({
-      where: { email: email.toLowerCase().trim() },
-      include: { role: true },
+      where: { email: address },
     });
-
-    // Hash regardless of whether the account exists, so timing does not enumerate staff.
-    const stored = staff?.passwordHash ?? 'scrypt$65536$8$1$AAAA$AAAA';
-    const passwordOk = await this.passwords.verify(password, stored);
-
-    if (!staff) {
-      await this.recordAttempt(email, ctx, false, 'unknown_email');
-      throw new UnauthorizedException('Invalid credentials');
-    }
-
-    if (staff.lockedUntil && staff.lockedUntil > new Date()) {
-      await this.recordAttempt(email, ctx, false, 'locked');
-      throw new ForbiddenException(
-        `Account locked until ${staff.lockedUntil.toISOString()} after repeated failed sign-ins`,
-      );
-    }
-
-    if (staff.status !== 'ACTIVE') {
+    if (!staff || staff.status !== 'ACTIVE') {
       await this.recordAttempt(
-        email,
+        address,
         ctx,
         false,
-        `status_${staff.status.toLowerCase()}`,
+        staff ? `status_${staff.status.toLowerCase()}` : 'unknown_email',
       );
-      throw new ForbiddenException('This staff account is not active');
+      return CODE_SENT;
+    }
+    if (!(await this.codes.allowIp(ctx.ip))) {
+      await this.recordAttempt(address, ctx, false, 'ip_rate_limited');
+      return CODE_SENT;
     }
 
-    if (!passwordOk) {
-      await this.registerFailure(staff.id, email, ctx);
-      throw new UnauthorizedException('Invalid credentials');
-    }
+    const code = await this.codes.issue(address);
+    if (!code) return CODE_SENT;
 
-    await this.prisma.staff.update({
-      where: { id: staff.id },
-      data: { failedLoginCount: 0, lockedUntil: null },
+    const minutes = this.cfg.auth.code.ttlMinutes;
+    // Development has no mail to read, so the code is in the log. Never in production.
+    if (this.cfg.env === 'development')
+      this.logger.warn(`Sign-in code for ${address}: ${code}`);
+
+    try {
+      await this.mailer.send({
+        to: address,
+        subject: `${code} is your Zapiack Console sign-in code`,
+        html: `<p>Your sign-in code for the Zapiack Console is</p><p style="font-size:28px;font-weight:600;letter-spacing:6px">${code}</p><p>It works once and expires in ${minutes} minutes. If you did not ask for it, ignore this email: nobody can sign in without it.</p>`,
+        text: `Your Zapiack Console sign-in code is ${code}. It works once and expires in ${minutes} minutes. If you did not ask for it, ignore this email.`,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Could not email a sign-in code to ${address}: ${error instanceof Error ? error.message : error}`,
+      );
+    }
+    return CODE_SENT;
+  }
+
+  async verifyCode(
+    email: string,
+    code: string,
+    ctx: LoginContext,
+  ): Promise<SessionRecord> {
+    const address = email.toLowerCase().trim();
+    const staff = await this.prisma.staff.findUnique({
+      where: { email: address },
     });
+    try {
+      // The code is checked first even for an address that is not staff, so the answer and the time taken match.
+      await this.codes.redeem(address, code);
+    } catch (error) {
+      await this.recordAttempt(address, ctx, false, 'bad_code');
+      throw error;
+    }
+    if (!staff || staff.status !== 'ACTIVE') {
+      await this.recordAttempt(address, ctx, false, 'not_active');
+      throw new UnauthorizedException(
+        'That code is wrong or has expired. Ask for a new one.',
+      );
+    }
+    return this.completeLogin(staff.id, ctx, 'email_code');
+  }
+
+  // -------------------------------------------------------------- passkey
+
+  async passkeyLogin(
+    challengeId: string,
+    response: AuthenticationResponseJSON,
+    ctx: LoginContext,
+  ): Promise<SessionRecord> {
+    let staffId: string;
+    try {
+      ({ staffId } = await this.passkeys.verifyLogin(challengeId, response));
+    } catch (error) {
+      await this.recordAttempt('(passkey)', ctx, false, 'bad_passkey');
+      throw error;
+    }
+    return this.completeLogin(staffId, ctx, 'passkey');
+  }
+
+  // -------------------------------------------------------------- the session
+
+  /**
+   * Both ways in end here. Checks the account is still allowed in, opens a session that is usable at once, and writes down where
+   * the sign-in came from: the map and the risk rules read the same table as customer sign-ins.
+   */
+  private async completeLogin(
+    staffId: string,
+    ctx: LoginContext,
+    method: SignInMethod,
+  ): Promise<SessionRecord> {
+    const staff = await this.prisma.staff.findUnique({
+      where: { id: staffId },
+    });
+    if (!staff || staff.status !== 'ACTIVE') {
+      throw new UnauthorizedException('This staff account is not active');
+    }
 
     const session = await this.sessions.create({
       staffId: staff.id,
       sessionEpoch: staff.sessionEpoch,
       ip: ctx.ip,
       userAgent: ctx.userAgent,
-      mfaVerified: false,
+      // The field keeps its old name: it means "fully signed in". A session is only ever made once the person has proved who they are.
+      mfaVerified: true,
     });
-
-    // First sign-in: hand back an enrolment QR. 2FA is not optional, so the session
-    // stays unusable until the staff member proves they scanned it.
-    let enrolment: LoginResult['enrolment'];
-    if (!staff.totpEnabled) {
-      const secret = this.totp.generateSecret();
-      await this.prisma.staff.update({
-        where: { id: staff.id },
-        data: { totpSecret: this.totp.encrypt(secret) },
-      });
-      enrolment = {
-        qrCode: await this.totp.enrolmentQrCode(staff.email, secret),
-        secret,
-      };
-    }
-
-    return { session, enrolment };
-  }
-
-  /** Step two. On success the session becomes usable and the sign-in is geo-located. */
-  async verifyTotp(
-    sessionIds: string[],
-    code: string,
-    ctx: LoginContext,
-  ): Promise<SessionRecord> {
-    const session = await this.sessions.firstLive(sessionIds);
-    if (!session)
-      throw new UnauthorizedException('Session expired; sign in again');
-    if (session.mfaVerified) return session;
-
-    const staff = await this.prisma.staff.findUnique({
-      where: { id: session.staffId },
-    });
-    if (!staff?.totpSecret)
-      throw new UnauthorizedException('No second factor enrolled');
-
-    if (!(await this.totp.verify(this.totp.decrypt(staff.totpSecret), code))) {
-      await this.registerFailure(staff.id, staff.email, ctx, 'bad_totp');
-      throw new UnauthorizedException('Invalid two-factor code');
-    }
-
-    session.mfaVerified = true;
-    await this.sessions.update(session);
 
     const geo = this.geoip.lookup(ctx.ip);
 
@@ -155,9 +174,10 @@ export class AuthService {
       this.prisma.staff.update({
         where: { id: staff.id },
         data: {
-          totpEnabled: true,
           lastLoginAt: new Date(),
           lastLoginIp: ctx.ip ?? null,
+          failedLoginCount: 0,
+          lockedUntil: null,
         },
       }),
       this.prisma.staffSession.create({
@@ -173,8 +193,6 @@ export class AuthService {
           absoluteExpiresAt: new Date(session.absoluteExpiresAt),
         },
       }),
-      // Console sign-ins land in the same table as customer-app sign-ins so the map
-      // and the risk rules see one picture.
       this.prisma.signInEvent.create({
         data: {
           surface: 'ADMIN_CONSOLE',
@@ -192,7 +210,7 @@ export class AuthService {
       }),
     ]);
 
-    await this.recordAttempt(staff.email, ctx, true);
+    await this.recordAttempt(staff.email, ctx, true, method);
     await this.audit.recordSafe({
       actor: {
         id: staff.id,
@@ -203,7 +221,7 @@ export class AuthService {
       action: 'auth.login',
       targetType: 'staff',
       targetId: staff.id,
-      metadata: { country: geo.country, city: geo.city },
+      metadata: { method, country: geo.country, city: geo.city },
     });
 
     return session;
@@ -242,7 +260,9 @@ export class AuthService {
         name: record.role.name,
       },
       permissions: staff.permissions,
-      totpEnabled: record.totpEnabled,
+      passkeyCount: await this.prisma.staffPasskey.count({
+        where: { staffId: record.id },
+      }),
       lastLoginAt: record.lastLoginAt,
       /** The frontend echoes this back in x-csrf-token on every write. */
       csrfToken: session?.csrfToken ?? null,
@@ -251,38 +271,9 @@ export class AuthService {
     };
   }
 
-  async changePassword(staff: StaffPrincipal, current: string, next: string) {
-    const record = await this.prisma.staff.findUniqueOrThrow({
-      where: { id: staff.id },
-    });
-    if (!(await this.passwords.verify(current, record.passwordHash))) {
-      throw new UnauthorizedException('Current password is incorrect');
-    }
-
-    const problems = this.passwords.validateStrength(next);
-    if (problems.length)
-      throw new BadRequestException(`Password ${problems.join(', ')}`);
-
-    await this.prisma.staff.update({
-      where: { id: staff.id },
-      data: {
-        passwordHash: await this.passwords.hash(next),
-        sessionEpoch: { increment: 1 },
-      },
-    });
-    // Every other session dies with the old password.
-    await this.sessions.revokeAllForStaff(staff.id, 'password_changed');
-    await this.audit.record({
-      actor: staff,
-      action: 'auth.password_changed',
-      targetType: 'staff',
-      targetId: staff.id,
-    });
-  }
-
   // -------------------------------------------------------------- invites
 
-  async acceptInvite(token: string, password: string, ctx: LoginContext) {
+  async acceptInvite(token: string, ctx: LoginContext) {
     const invite = await this.prisma.staffInvite.findUnique({
       where: { tokenHash: SessionService.hashToken(token) },
       include: { role: true },
@@ -295,16 +286,11 @@ export class AuthService {
     if (invite.expiresAt < new Date())
       throw new BadRequestException('Invite has expired');
 
-    const problems = this.passwords.validateStrength(password);
-    if (problems.length)
-      throw new BadRequestException(`Password ${problems.join(', ')}`);
-
     const staff = await this.prisma.$transaction(async (tx) => {
       const created = await tx.staff.create({
         data: {
           email: invite.email.toLowerCase(),
           name: invite.name,
-          passwordHash: await this.passwords.hash(password),
           roleId: invite.roleId,
           status: 'ACTIVE',
         },
@@ -383,36 +369,6 @@ export class AuthService {
   }
 
   // -------------------------------------------------------------- internals
-
-  private async registerFailure(
-    staffId: string,
-    email: string,
-    ctx: LoginContext,
-    reason = 'bad_password',
-  ) {
-    const updated = await this.prisma.staff.update({
-      where: { id: staffId },
-      data: { failedLoginCount: { increment: 1 } },
-      select: { failedLoginCount: true },
-    });
-
-    if (updated.failedLoginCount >= this.cfg.auth.maxFailedLogins) {
-      await this.prisma.staff.update({
-        where: { id: staffId },
-        data: {
-          lockedUntil: DateTime.now()
-            .plus({ minutes: this.cfg.auth.lockoutMinutes })
-            .toJSDate(),
-          failedLoginCount: 0,
-        },
-      });
-      this.logger.warn(
-        `Locked staff ${email} after ${this.cfg.auth.maxFailedLogins} failed attempts`,
-      );
-    }
-
-    await this.recordAttempt(email, ctx, false, reason);
-  }
 
   private async recordAttempt(
     email: string,

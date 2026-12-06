@@ -8,10 +8,10 @@
  *
  *   npm run docs:generate
  *
- * Reads DOCS_EMAIL, DOCS_PASSWORD and DOCS_TOTP_SECRET. Writes openapi.json.
+ * Reads DOCS_EMAIL and REDIS_URL. Writes openapi.json.
  */
 import { writeFileSync } from 'node:fs';
-import { generateSync } from 'otplib';
+import { issueSignInCode } from './issue-sign-in-code';
 import { DateTime } from 'luxon';
 
 const BASE = process.env.DOCS_BASE ?? 'http://localhost:3001';
@@ -33,23 +33,17 @@ function absorb(res: Response) {
 
 async function signIn() {
   const email = process.env.DOCS_EMAIL;
-  const password = process.env.DOCS_PASSWORD;
-  const secret = process.env.DOCS_TOTP_SECRET;
-  if (!email || !password || !secret) {
-    throw new Error('Set DOCS_EMAIL, DOCS_PASSWORD and DOCS_TOTP_SECRET');
-  }
+  if (!email)
+    throw new Error(
+      'Set DOCS_EMAIL (and REDIS_URL, so a sign-in code can be made)',
+    );
 
-  let res = await fetch(`${API}/auth/login`, {
+  // No email is read: the code is written to Redis the way the emailed one is.
+  const code = await issueSignInCode(email);
+  const res = await fetch(`${API}/auth/code/verify`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  });
-  absorb(res);
-
-  res = await fetch(`${API}/auth/2fa/verify`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', cookie: cookie() },
-    body: JSON.stringify({ code: generateSync({ secret }) }),
+    body: JSON.stringify({ email, code }),
   });
   absorb(res);
   if (!res.ok)

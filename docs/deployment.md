@@ -93,7 +93,7 @@ another never stays signed in. The `*.onrender.com` addresses will not work with
 **7. Seed the first super admin, once.** From Render's Shell tab on the web service:
 
 ```bash
-ADMIN_SEED_EMAIL=you@example.com ADMIN_SEED_PASSWORD='<a long one>' node dist/seed.js
+ADMIN_SEED_EMAIL=you@example.com node dist/seed.js
 ```
 
 (Render's Shell is available on paid instances. On free, run the seed from your own machine

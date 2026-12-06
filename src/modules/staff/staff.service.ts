@@ -60,7 +60,10 @@ export class StaffService {
             }
           : {}),
       },
-      include: { role: { select: { id: true, key: true, name: true } } },
+      include: {
+        role: { select: { id: true, key: true, name: true } },
+        _count: { select: { passkeys: true } },
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
     });
@@ -73,7 +76,7 @@ export class StaffService {
         name: s.name,
         status: s.status,
         role: s.role,
-        totpEnabled: s.totpEnabled,
+        passkeyCount: s._count.passkeys,
         lastLoginAt: s.lastLoginAt,
         locked: Boolean(s.lockedUntil && s.lockedUntil > new Date()),
       })),
@@ -110,7 +113,7 @@ export class StaffService {
       },
     });
 
-    const link = `${this.cfg.corsOrigin[0]}/invite?token=${token}`;
+    const link = `${this.cfg.corsOrigin[0]}/accept-invite?token=${token}`;
     await this.mailer.send({
       to: email,
       subject: 'Your Zapiack Admin Console invitation',
@@ -169,6 +172,10 @@ export class StaffService {
       }
     }
 
+    // A lost or stolen device: its passkeys stop working at once, and the person signs in by emailed code to add a new one.
+    if (dto.resetPasskeys)
+      await this.prisma.staffPasskey.deleteMany({ where: { staffId } });
+
     const roleChanged = Boolean(dto.roleId && dto.roleId !== before.roleId);
     const permissionsChanged =
       roleChanged || dto.extraPermissions !== undefined;
@@ -181,7 +188,6 @@ export class StaffService {
         status: dto.status,
         extraPermissions: dto.extraPermissions,
         emailNotificationPrefs: dto.emailNotificationPrefs,
-        ...(dto.resetTotp ? { totpSecret: null, totpEnabled: false } : {}),
         // Bumping the epoch invalidates live sessions immediately.
         ...(permissionsChanged || dto.status
           ? { sessionEpoch: { increment: 1 } }

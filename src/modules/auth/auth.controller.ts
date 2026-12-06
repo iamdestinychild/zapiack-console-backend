@@ -1,17 +1,17 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
+  Param,
   Post,
   Req,
   Res,
-  UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Request, Response } from 'express';
 import { cookieScope } from '../../common/auth/cookie-scope';
-import { cookieValues } from '../../common/auth/session-cookie';
 import {
   CurrentStaff,
   Public,
@@ -21,12 +21,13 @@ import type { StaffPrincipal } from '../../common/auth/staff-principal';
 import type { AdminConfig } from '../../common/config/configuration';
 import type { SessionRecord } from '../../common/auth/session.service';
 import { AuthService } from './auth.service';
+import { PasskeyService } from './passkey.service';
 import {
   AcceptInviteDto,
-  ChangePasswordDto,
-  LoginDto,
+  PasskeyDto,
+  RequestCodeDto,
   StartImpersonationDto,
-  VerifyTotpDto,
+  VerifyCodeDto,
 } from './dto/auth.dto';
 
 @Controller('auth')
@@ -35,52 +36,95 @@ export class AuthController {
 
   constructor(
     private readonly auth: AuthService,
+    private readonly passkeys: PasskeyService,
     config: ConfigService<{ admin: AdminConfig }, true>,
   ) {
     this.cfg = config.get('admin', { infer: true });
   }
 
-  /** The one unauthenticated write on the service. */
+  /** Emails a sign-in code. Answers the same for any address. */
   @Public()
-  @Post('login')
-  @HttpCode(200)
-  async login(
-    @Body() dto: LoginDto,
-    @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    const result = await this.auth.login(dto.email, dto.password, {
-      ip: req.ip,
-      userAgent: req.get('user-agent') ?? undefined,
-    });
-
-    this.setSessionCookies(req, res, result.session);
-
-    return {
-      status: 'totp_required',
-      // Present only on first sign-in, while the staff member enrols their authenticator.
-      enrolment: result.enrolment ?? null,
-    };
+  @Post('code')
+  @HttpCode(202)
+  requestCode(@Body() dto: RequestCodeDto, @Req() req: Request) {
+    return this.auth.requestCode(dto.email, this.context(req));
   }
 
   @Public()
-  @Post('2fa/verify')
+  @Post('code/verify')
   @HttpCode(200)
-  async verify(
-    @Body() dto: VerifyTotpDto,
+  async verifyCode(
+    @Body() dto: VerifyCodeDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const sessionIds = cookieValues(req, this.cfg.session.accessCookie);
-    if (!sessionIds.length) throw new UnauthorizedException('Sign in first');
-
-    const session = await this.auth.verifyTotp(sessionIds, dto.code, {
-      ip: req.ip,
-      userAgent: req.get('user-agent') ?? undefined,
-    });
-
+    const session = await this.auth.verifyCode(
+      dto.email,
+      dto.code,
+      this.context(req),
+    );
     this.setSessionCookies(req, res, session);
     return { status: 'authenticated', csrfToken: session.csrfToken };
+  }
+
+  @Public()
+  @Post('passkey/options')
+  @HttpCode(200)
+  passkeyOptions() {
+    return this.passkeys.loginOptions();
+  }
+
+  @Public()
+  @Post('passkey/verify')
+  @HttpCode(200)
+  async passkeyVerify(
+    @Body() dto: PasskeyDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const session = await this.auth.passkeyLogin(
+      dto.challengeId,
+      dto.response,
+      this.context(req),
+    );
+    this.setSessionCookies(req, res, session);
+    return { status: 'authenticated', csrfToken: session.csrfToken };
+  }
+
+  // ------------------------------------------------------------- your passkeys
+
+  @Get('passkeys')
+  listPasskeys(@CurrentStaff() staff: StaffPrincipal) {
+    return this.passkeys.list(staff.id);
+  }
+
+  @Post('passkeys/options')
+  @HttpCode(200)
+  passkeyRegistrationOptions(@CurrentStaff() staff: StaffPrincipal) {
+    return this.passkeys.registrationOptions(staff);
+  }
+
+  @Post('passkeys')
+  async addPasskey(
+    @CurrentStaff() staff: StaffPrincipal,
+    @Body() dto: PasskeyDto,
+  ) {
+    await this.passkeys.register(
+      staff.id,
+      dto.challengeId,
+      dto.response,
+      dto.name ?? 'Passkey',
+    );
+    return this.passkeys.list(staff.id);
+  }
+
+  @Delete('passkeys/:id')
+  @HttpCode(204)
+  async removePasskey(
+    @CurrentStaff() staff: StaffPrincipal,
+    @Param('id') id: string,
+  ) {
+    await this.passkeys.remove(staff.id, id);
   }
 
   @Post('logout')
@@ -99,23 +143,11 @@ export class AuthController {
     return this.auth.me(staff);
   }
 
-  @Post('password')
-  @HttpCode(204)
-  async changePassword(
-    @CurrentStaff() staff: StaffPrincipal,
-    @Body() dto: ChangePasswordDto,
-  ) {
-    await this.auth.changePassword(staff, dto.currentPassword, dto.newPassword);
-  }
-
   @Public()
   @Post('invites/accept')
   @HttpCode(201)
   acceptInvite(@Body() dto: AcceptInviteDto, @Req() req: Request) {
-    return this.auth.acceptInvite(dto.token, dto.password, {
-      ip: req.ip,
-      userAgent: req.get('user-agent') ?? undefined,
-    });
+    return this.auth.acceptInvite(dto.token, this.context(req));
   }
 
   @RequirePermissions('customers.impersonate')
@@ -131,6 +163,10 @@ export class AuthController {
   @HttpCode(204)
   async endImpersonation(@CurrentStaff() staff: StaffPrincipal) {
     await this.auth.endImpersonation(staff);
+  }
+
+  private context(req: Request) {
+    return { ip: req.ip, userAgent: req.get('user-agent') ?? undefined };
   }
 
   // ---------------------------------------------------------------- cookies
